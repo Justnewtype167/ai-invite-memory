@@ -32,6 +32,7 @@ import pathlib
 import re
 import threading
 from collections import OrderedDict
+from datetime import datetime
 
 from aiinvite.capsule import append_event, utc_now
 from aiinvite.errors import E_ARG, E_IO, AiInviteError
@@ -49,6 +50,21 @@ WINDOWS_RESERVED = frozenset(
     + [f"lpt{index}" for index in range(1, 10)]
 )
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,%d}$" % (KEY_LIMIT - 1))
+
+# A repeated submission is not a second memory. The app re-sends long lines
+# (a diary save, a retry) within seconds, and each copy used to become a new
+# user event: one entry reached 15 duplicates in production. Short lines are
+# exempt because "嗯" twice is a conversation, not a retry.
+DEDUPE_WINDOW_SEC = 600
+DEDUPE_MIN_CHARS = 8
+
+
+def _parse_stamp(value: object) -> datetime | None:
+    """Parse an evidence stamp into a datetime, or None when unreadable."""
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
 
 
 def check_key(key: str) -> str:
@@ -178,15 +194,56 @@ class MemoryService:
             raise AiInviteError(E_ARG, "text 不能为空")
         with self._lock(key), self._writer(key):
             session = self._session(check_key(key))
-            event = session.on_user(body, t or utc_now())
+            moment = t or utc_now()
+            repeated = self._duplicate_of(session, body, moment)
+            if repeated:
+                # Keep the prompt identical (the model still needs this turn)
+                # but do not append a second copy of the same line.
+                return {
+                    "key": key,
+                    "prompt": session.prompt_for(body),
+                    "recalled": list(session.last_recalled),
+                    "event_id": repeated,
+                    "duplicate": True,
+                    "model": self.model,
+                }
+            event = session.on_user(body, moment)
             prompt = session.prompt_for(body)
             return {
                 "key": key,
                 "prompt": prompt,
                 "recalled": list(session.last_recalled),
                 "event_id": getattr(event, "id", "") or "",
+                "duplicate": False,
                 "model": self.model,
             }
+
+    def _duplicate_of(self, session: HostSession, body: str, moment: str) -> str:
+        """Return the last user event's id when it is this same line, recently.
+
+        Only the newest user turn is compared: the retry pattern is "same line
+        again", not "said it again after other things". Lines shorter than
+        DEDUPE_MIN_CHARS are always recorded.
+        """
+        if len(body) < DEDUPE_MIN_CHARS:
+            return ""
+        now = _parse_stamp(moment)
+        if now is None:
+            return ""
+        for event in reversed(self._events(session)):
+            if event.type != "turn" or getattr(event, "role", None) != "user":
+                continue
+            if event.text != body:
+                return ""
+            then = _parse_stamp(event.stamp)
+            if then is None:
+                return ""
+            try:
+                gap = abs((now - then).total_seconds())
+            except TypeError:
+                return ""
+            return event.event_id if gap <= DEDUPE_WINDOW_SEC else ""
+        return ""
 
     def remember(self, key: str, text: str, t: str | None = None) -> dict:
         """Make the line a standing rule (directive/lock), then return the view.

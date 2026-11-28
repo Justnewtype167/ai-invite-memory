@@ -167,5 +167,46 @@ class TestMemoryService(unittest.TestCase):
         self.assertEqual(self.service.turn("u1", "还在吗")["model"], "qwen3.5:9b")
 
 
+class TestServeDedupe(unittest.TestCase):
+    """S11: a repeated submission is one memory, not fifteen."""
+
+    def setUp(self) -> None:
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix="aiinvite_dedupe_"))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.service = MemoryService(self.root, "qwen3.5:9b")
+        self.addCleanup(self.service.close)
+
+    LINE = "时间：晚上11点 地点：家里 关键事件：今天银行蹲了一天可算办完了"
+
+    def test_identical_line_is_recorded_once(self) -> None:
+        first = self.service.turn("u1", self.LINE, "2026-11-28T23:47:47+08:00")
+        second = self.service.turn("u1", self.LINE, "2026-11-28T23:47:52+08:00")
+        self.assertFalse(first["duplicate"])
+        self.assertTrue(second["duplicate"])
+        self.assertEqual(first["event_id"], second["event_id"])
+        self.assertIn("## this turn", second["prompt"])
+        self.assertEqual(verify_path(self.service.store_for("u1")).events, 1)
+
+    def test_short_line_is_always_recorded(self) -> None:
+        self.service.turn("u1", "嗯", "2026-11-28T23:47:47+08:00")
+        out = self.service.turn("u1", "嗯", "2026-11-28T23:47:52+08:00")
+        self.assertFalse(out["duplicate"])
+        self.assertEqual(verify_path(self.service.store_for("u1")).events, 2)
+
+    def test_same_line_after_the_window_is_a_new_memory(self) -> None:
+        self.service.turn("u1", self.LINE, "2026-11-28T20:00:00+08:00")
+        out = self.service.turn("u1", self.LINE, "2026-11-28T23:47:52+08:00")
+        self.assertFalse(out["duplicate"])
+        self.assertEqual(verify_path(self.service.store_for("u1")).events, 2)
+
+    def test_only_the_newest_turn_is_compared(self) -> None:
+        self.service.turn("u1", self.LINE, "2026-11-28T23:00:00+08:00")
+        self.service.turn("u1", "中间插了一句别的话", "2026-11-28T23:30:00+08:00")
+        out = self.service.turn("u1", self.LINE, "2026-11-28T23:47:52+08:00")
+        self.assertFalse(out["duplicate"])
+
+
 if __name__ == "__main__":
+    unittest.main()
+
     unittest.main()

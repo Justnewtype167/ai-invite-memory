@@ -1,7 +1,18 @@
 # CHANGELOG
 
-## v0.47-m42 · 2026-11-25
+## v0.48-m43 · 2026-11-28
 
+**同一条消息被记了很多遍。** 线上 `cca1f42a…-default` 里只有 5 段不同文本，其中一段「时间：晚上11点 / 地点：家里 / 关键事件：今天银行蹲了一天…」被记了 **15 次**——客户端每次保存都重新提交整段，而每一份都成了新的 user 事件。后果不是存储，是召回：同一段记忆反复占上下文，挤掉别的。
+
+- `aiinvite/serve/__init__.py`：`MemoryService.turn` 增加写入去重
+  - 只与**最后一条** user turn 比较（重试的形态是「同一句马上又来」，不是「说过别的话之后又说回来」）
+  - 文本完全相同且间隔 ≤ `DEDUPE_WINDOW_SEC = 600` 秒 → 不追加事件，仍返回同样的 prompt，`duplicate: true`、`event_id` 指向已有的那条
+  - 短于 `DEDUPE_MIN_CHARS = 8` 的行永不去重（「嗯」说两次是对话，不是重试）
+- 新增 `tests/test_serve.py::TestServeDedupe`（4 条）：同句只记一次 / 短句照记 / 超窗口算新记忆 / 只比最后一条
+- 测试 548 → **552**
+- 语义边界写清楚：这是**提交去重**，不是内容去重。同一句话隔十分钟再说，仍然记两次——那可能是真的又提了一次。
+
+## v0.47-m42 · 2026-11-25
 **身份会随时钟漂移。** 线上同一个库，两个时间点读出的 `kid` 不一样，而且事件一条没变。真因：`HostSession` 把 policy 时钟钉在**进程启动时间**（`self.now = now or utc_now()`），而 `kid` 里含 `self.md` 的 `known_days`（= 时钟日期 − 第一条证据日期）。后果有三：跨午夜 kid 会变、重启换个日期 kid 会变、同一份证据在「热快照」和「全量重编」两条路径上可能给出不同身份。在服务器上实测同一条 552 条证据：`no_now` → `known_days: 7`、`policy=11-19`（当年进程启动时刻）→ `known_days: 2`、`policy=12-31` → `known_days: 44`，三个 kid 全都不同。
 
 - `aiinvite/host/__init__.py`：默认不再注入墙钟 —— `self.now = now`（原来是 `now or utc_now()`），`Policy(now=None)` 于是回落到**最新一条证据的时间**；`StreamSession` 处显式 `now=self.now or utc_now()`，流式仍有时钟。
@@ -398,12 +409,3 @@ CLI 默认验链。审计发现「编译不校验哈希」，本轮在边界补�
 
 - `PCS = A × min(C(a), C(b))`：排除「一致的错」
 - 判定器双向约束（accept 全过 / violation 全拒）
-- 真机校准：自比 PCS == C(a)
-
-## v0.7-m5 · 2026-10-30
-
-本地模型接入与容错。
-
-- `tools/proposer_ollama.py`：提案器适配器，网络只在 tools/
-- 提案失败降级为规则兜底，不打死编译（8GB 卡上 Ollama 会间歇 OOM）
-- 五类事件进可校验链路
