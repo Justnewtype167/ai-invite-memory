@@ -272,7 +272,7 @@ def _scan_address(
         if not clause:
             continue
         normalized = _normalize_clause(clause, aliases)
-        negative = any(word and word in clause for word in negations)
+        negative = _has_negation(clause, negations)
         if _is_question(clause):
             continue
         for match in re.finditer(pattern, normalized):
@@ -294,6 +294,30 @@ def _scan_address(
     if ready:
         cache[event.text] = found
     return found
+
+def _has_negation(clause: str, negations: tuple[str, ...]) -> bool:
+    """Return whether the clause carries a prohibition, ignoring 别的/特别."""
+    for word in negations:
+        if not word or word not in clause:
+            continue
+        if word != "别":
+            return True
+        index = clause.find("别")
+        while index >= 0:
+            if clause[index:index + 2] not in NEGATION_COMPOUNDS:
+                return True
+            index = clause.find("别", index + 1)
+    return False
+
+
+def _clean_pref(value: str) -> str:
+    """Drop sentence tails and pronouns from a preference capture."""
+    text = (value or "").strip()
+    while len(text) > 1 and text[-1] in PREF_TAILS:
+        text = text[:-1].strip()
+    if not text or text in PREF_PRONOUNS:
+        return ""
+    return text[:TEXT_LIMIT]
 
 def _normalize_clause(
     clause: str, aliases: tuple[tuple[str, str], ...]
@@ -320,6 +344,13 @@ QUANTIFIER_PREFIXES = ("\u4e00\u58f0", "\u4e00\u53e5", "\u4e00\u4e2a", "\u4e00\u
 
 
 ADDRESS_MAX_CHARS = 4
+
+# 「别的 / 别人 / 特别」里的「别」不是否定。「别的什么你叫得出口」曾被当成
+# 忌称来源，抽出「得出口」。
+NEGATION_COMPOUNDS = ("别的", "别人", "别处", "别样", "特别", "分别", "区别",
+                      "差别", "告别", "类别", "级别")
+PREF_TAILS = ("了", "的", "吧", "啊", "呢", "吗", "呀", "哦")
+PREF_PRONOUNS = ("你", "我", "他", "她", "它", "您")
 ADDRESS_STOP_PREFIXES = ("\u4e86", "\u7684", "\u5427", "\u554a", "\u5462", "\u5417", "\u561b", "\u5440", "\u54e6", "\u54c8")  # 了 的 吧 啊 呢 吗 嘛 呀 哦 哈
 
 
@@ -466,7 +497,7 @@ def _scan_prefs(
     found: list[str] = []
     for pattern in patterns:
         for match in re.finditer(str(pattern), event.text):
-            value = match.group(1).strip()[:TEXT_LIMIT]
+            value = _clean_pref(match.group(1))
             if value:
                 found.append(value)
     if ready:
