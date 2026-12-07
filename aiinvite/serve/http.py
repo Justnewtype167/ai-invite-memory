@@ -194,6 +194,11 @@ class _Handler(BaseHTTPRequestHandler):
             data = self._body()
             key = self._text(data, "key")
             service = self.server.service
+            if not service.limiter.allow(name + ":" + key):
+                self._send(429, {"error": {"code": "E_RATE",
+                                          "message": "请求过于频繁，请稍后再试",
+                                          "retry_after": 60}})
+                return
             if name == "turn":
                 result = service.turn(key, self._text(data, "text"), data.get("t"))
             elif name == "reply":

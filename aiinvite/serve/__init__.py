@@ -28,9 +28,11 @@ sharding keys across processes works. Two writers over one key do not.
 from __future__ import annotations
 
 import contextlib
+import os
 import pathlib
 import re
 import threading
+import time
 from collections import OrderedDict
 from datetime import datetime
 
@@ -67,6 +69,17 @@ def _parse_stamp(value: object) -> datetime | None:
         return None
 
 
+def _rate_per_minute() -> int:
+    """Read AIINVITE_RATE_PER_MIN, falling back to 90 on anything unreadable."""
+    raw = os.environ.get("AIINVITE_RATE_PER_MIN", "").strip()
+    if not raw:
+        return 90
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 90
+
+
 def check_key(key: str) -> str:
     """Return a key a store directory can be named after, or raise E_ARG.
 
@@ -86,6 +99,38 @@ def check_key(key: str) -> str:
     if stem in WINDOWS_RESERVED or text.endswith("."):
         raise AiInviteError(E_ARG, f"key 在 Windows 上不是合法目录名：{text!r}")
     return text
+
+
+class RateLimiter:
+    """Per-key sliding window: at most N writes in any 60 seconds.
+
+    The edge function already caps calls per user per day, but that guard sits
+    in front of the model; a retry loop or a misbehaving client can still hit
+    the sidecar directly. 0 disables the limiter (tests, offline use).
+    """
+
+    def __init__(self, per_minute: int, clock=time.monotonic) -> None:
+        self.per_minute = max(0, int(per_minute))
+        self._clock = clock
+        self._hits: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, bucket: str) -> bool:
+        """Record one hit for the bucket; False means the window is full."""
+        if self.per_minute <= 0:
+            return True
+        now = self._clock()
+        with self._lock:
+            hits = self._hits.get(bucket)
+            if hits is None:
+                hits = self._hits[bucket] = []
+            cutoff = now - 60.0
+            if hits and hits[0] <= cutoff:
+                self._hits[bucket] = hits = [stamp for stamp in hits if stamp > cutoff]
+            if len(hits) >= self.per_minute:
+                return False
+            hits.append(now)
+            return True
 
 
 class MemoryService:
@@ -112,6 +157,7 @@ class MemoryService:
         self.budget = budget
         self.max_sessions = max_sessions
         self.now = now
+        self.limiter = RateLimiter(_rate_per_minute())
         self._sessions: OrderedDict[str, HostSession] = OrderedDict()
         # Locks are never evicted: a thread may be waiting on one while its
         # session is replaced, and two locks for one key would break the only

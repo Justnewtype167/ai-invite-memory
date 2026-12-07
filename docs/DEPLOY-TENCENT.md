@@ -605,3 +605,9 @@ docker logs --tail 5 aiinvite-memory           # 聊天后出现 POST /v1/turn
 
 加密边界（第 9 节已提，这里重申）：生成回复需要明文，所以服务端一定有明文；
 能做的是云盘加密、桶私有、GM 访问审计、目录 0700。端到端加密与 GM 后台直接冲突，要先定产品承诺。
+## 12.5 备份与守卫（2026-12-07 起）
+
+- 服务器每天 04:00 打包 `/opt/backups/aiinvite-<date>.tgz`（`/opt/aiinvite/users`）。
+- 本机 `D:\backups\aiinvite\` 每天 05:30 自动拉取（计划任务 `aiinvite-backup-pull`，保留 30 份）。
+- 记忆链路守卫：`/opt/aiinvite/guard.py`，每 6 小时比对「DB 新消息 vs 记忆新事件」并做一次真实冒烟；异常写 `/opt/aiinvite/guard.log` 并 exit 2。`--selftest` 可验证闸门本身。
+- `supabase-os-*` 七个容器是**沙箱联调环境**（不接记忆），不属于生产；生产是 `supabase-edge-functions` + `aiinvite-memory` 这条链。
