@@ -1,9 +1,19 @@
 # CHANGELOG
 
+## v0.51-m46 · 2026-12-17
+
+**情节记忆（episodes）。** 把一段连续对话（间隔 ≤6 小时）聚成一个“你们一起经历过的事”，带日期、标题、能对上的情绪/主题标签和证据区间。只有在用户的话指向某段情节时才注入提示词——时间词（“那晚/记得/上次/之前…”）或与情节共享词；普通对话不付这个成本。
+
+- 新增 `aiinvite/recall/episodes.py`：`derive_episodes` / `select_episodes` / `render_episodes` / `is_synthetic` / `label_text`
+- 新增 `aiinvite/recall/data/affect.json`：闭集词表（10 情绪 + 8 类别），按字面命中，**不猜**；词不在原文里就不会有标签
+- 情节是派生层：只读证据，不写 store / chain / kid，删了缓存下次重算
+- 制造噪声的两类“用户”文本（打卡指令、`Closure: () => …` 泄漏）不参与标题与标签，但留在证据区间里
+- 注入块 `## moments you lived through`，位置：pins 之后、recalled memory 之前，计入预算
+- 新增 `tests/test_episodes.py`（10 条）
+- 测试 558 → **568**
+- 未做（实测后决定不做）：跨情节“主题→情绪”关联注入。真实数据里词面标签太稀（xingci 544 条用户发言只有 40 条命中情绪词，youya 12/143），共现对只有 `日常→平静` 一类，注入等于噪声；等词表或数据够了再做。
+
 ## v0.50-m45 · 2026-12-07
-
-**侧车补上按 key 的写入限速。** 之前只有 Edge 侧按人按日限额，侧车本身对 `/v1/turn`、`/v1/reply` 不限速；一个重试循环或异常客户端可以绕过前端直接压满侧车。
-
 - `aiinvite/serve/__init__.py`：`RateLimiter`——每个 bucket（路由:key）60 秒滑动窗口，默认 **90 次/分钟**，超限 HTTP **429** + `retry_after=60`
 - 环境变量 `AIINVITE_RATE_PER_MIN` 可调，`0` 关闭（测试与离线用）
 - 新增 `tests/test_rate_limit.py`（3 条）：窗口填满与回填、bucket 相互独立、0 关闭

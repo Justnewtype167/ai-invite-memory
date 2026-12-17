@@ -61,6 +61,7 @@ BASELINE = {
     "aiinvite/recall/cli.py": "4738dd82a464e44a259d69cb86e00a5cf5956c3cf3db0cd73e195fbd32265b64",
     "aiinvite/recall/clue_store.py": "93269c02b1e3d8d20702461519866b8561860a1f3c041769daa88065b45696bd",
     "aiinvite/recall/clues.py": "11afc1c10168686e8e0fb2d44bbbb95c0fc7f1ff81455d485aa60e6e7be21ce7",
+    "aiinvite/recall/episodes.py": "be6dcc4decc04fb5fed48e4f2e697684cf15047b9f81d125208e9b2c0fd03f69",
     "aiinvite/recall/errors.py": "a70c36dd64a63d9309f28689e9ff2779b598ec207e00f32bd16d481eeed7517f",
     "aiinvite/recall/index.py": "b5bc53a8fef731f3bdcba6493df248d622adf7c4888126d5392a45747f4dc692",
     "aiinvite/recall/retrieve.py": "bcc55909978bf824acd067ea37d6d89506e3884373da332ad4f3fd486eee5962",

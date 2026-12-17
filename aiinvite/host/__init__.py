@@ -36,6 +36,7 @@ from aiinvite.recall.clue_store import ClueStore
 from aiinvite.pcs.probes import load_rules_v2
 from aiinvite.projection import emit as gate_emit
 from aiinvite.projection.trace import Segment, Trace
+from aiinvite.recall.episodes import derive_episodes, render_episodes, select_episodes
 from aiinvite.recall.errors import RecallError
 from aiinvite.recall.index import build_index, index_status, update_index
 from aiinvite.recall.stream import StreamSession
@@ -45,6 +46,7 @@ NEWLINE = chr(10)
 RULE_HEADER = "## behavior rules"
 CARD_HEADER = "## who you both are"
 PIN_HEADER = "## never forget"
+EPISODE_HEADER = "## moments you lived through"
 CONTEXT_HEADER = "## recent and recalled memory"
 PERSONA_HEADER = "## persona"
 INPUT_HEADER = "## this turn"
@@ -76,6 +78,8 @@ class HostSession:
         self._clues = ClueStore(self.store, caller=clue_caller)
         self.last_recalled = []
         self._view_cache = None
+        self._episode_head = None
+        self._episodes_cache: tuple = ()
         # One user per process: parsed evidence can stay in memory between turns.
         self._evidence = EvidenceCache()
         self._card_cache: dict = {}
@@ -253,6 +257,7 @@ class HostSession:
             events = []
         card, standing, persona, view = self._prompt_blocks(events)
         pinned = self._pinned(events)
+        episodes = self._episodes(events, user_text)
         fixed = [rules]
         if card:
             fixed.append(card)
@@ -261,6 +266,8 @@ class HostSession:
         if pinned:
             # Pinned memories take their seat before retrieval competes.
             fixed.append(pinned)
+        if episodes:
+            fixed.append(episodes)
         if persona:
             fixed.append(persona)
         input_block = INPUT_HEADER + NEWLINE + user_text
@@ -290,6 +297,8 @@ class HostSession:
             pieces.append(standing)
         if pinned:
             pieces.append(pinned)
+        if episodes:
+            pieces.append(episodes)
         if context:
             pieces.append(context)
         elif view is not None:
@@ -302,6 +311,24 @@ class HostSession:
             prompt = self._shrink(prompt, user_text)
         self._counter["prompts"] += 1
         return prompt
+
+    def _episodes(self, events, user_text):
+        """Return the episodes block for this turn, or "" when nothing matches.
+
+        Episodes are re-derived only when the evidence head moves; the query
+        decides which of them (if any) reach the prompt. A broken projection
+        must never cost a turn, so failures degrade to an empty block.
+        """
+        try:
+            head = events[-1].event_id if events else ""
+            if self._episode_head != head:
+                self._episodes_cache = derive_episodes(events)
+                self._episode_head = head
+            chosen = select_episodes(self._episodes_cache, user_text)
+            body = render_episodes(chosen)
+            return EPISODE_HEADER + NEWLINE + body if body else ""
+        except Exception:  # noqa: BLE001 - a broken episode must not kill the turn
+            return ""
 
     def _shrink(self, prompt, user_text):
         """Last resort: drop the context block and the card, keep the pins.
