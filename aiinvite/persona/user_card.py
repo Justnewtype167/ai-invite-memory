@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from aiinvite.kernel.compiler import core_events
+from aiinvite.scaffold import is_scaffolding
 from aiinvite.kernel.kernel import EvidenceEvent
 from aiinvite.cn.kinship import lexicon_terms
 from aiinvite.recall.assemble import Context, ContextItem
@@ -137,7 +138,10 @@ def derive_user_card(
     table = rules if rules is not None else load_rules()
     # The model's own words must never shape the user card: a reply such as
     # "why do you not want me to call you baby?" would otherwise add a taboo.
-    core = [event for event in core_events(events) if event.role != "assistant"]
+    core = [
+        event for event in core_events(events)
+        if event.role != "assistant" and not is_scaffolding(event.text)
+    ]
     address = _derive_address(core, table, cache)
     people = _derive_people(core)
     taboos = tuple(

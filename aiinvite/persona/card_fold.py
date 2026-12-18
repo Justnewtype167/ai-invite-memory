@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 from aiinvite.cn.kinship import lexicon_terms
 from aiinvite.kernel.compiler import is_persona_event
 from aiinvite.recall.index import is_promise
+from aiinvite.scaffold import is_scaffolding
 
 from aiinvite.persona.errors import E_PERSONA_INPUT, PersonaError
 from aiinvite.persona.user_card import (
@@ -242,6 +243,8 @@ def _fold(
     for event in delta:
         # The reference filters first; filtering per event gives the same order.
         if is_persona_event(event) or event.role == "assistant":
+            continue
+        if is_scaffolding(event.text):
             continue
         text = event.text
         event_id = event.event_id

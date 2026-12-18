@@ -36,8 +36,15 @@ from aiinvite.recall.clue_store import ClueStore
 from aiinvite.pcs.probes import load_rules_v2
 from aiinvite.projection import emit as gate_emit
 from aiinvite.projection.trace import Segment, Trace
+from aiinvite.recall.affect import (
+    derive_associations,
+    derive_state,
+    render_associations,
+    render_state,
+)
 from aiinvite.recall.episodes import derive_episodes, render_episodes, select_episodes
 from aiinvite.recall.errors import RecallError
+from aiinvite.scaffold import is_scaffolding
 from aiinvite.recall.index import build_index, index_status, update_index
 from aiinvite.recall.stream import StreamSession
 from aiinvite.recall.tokenizer import estimate_tokens
@@ -47,6 +54,8 @@ RULE_HEADER = "## behavior rules"
 CARD_HEADER = "## who you both are"
 PIN_HEADER = "## never forget"
 EPISODE_HEADER = "## moments you lived through"
+STATE_HEADER = "## how things are with them right now"
+NOTICE_HEADER = "## what I have noticed about them"
 CONTEXT_HEADER = "## recent and recalled memory"
 PERSONA_HEADER = "## persona"
 INPUT_HEADER = "## this turn"
@@ -80,6 +89,10 @@ class HostSession:
         self._view_cache = None
         self._episode_head = None
         self._episodes_cache: tuple = ()
+        self._state_head = None
+        self._state_cache = None
+        self._assoc_head = None
+        self._assoc_cache: tuple = ()
         # One user per process: parsed evidence can stay in memory between turns.
         self._evidence = EvidenceCache()
         self._card_cache: dict = {}
@@ -258,6 +271,8 @@ class HostSession:
         card, standing, persona, view = self._prompt_blocks(events)
         pinned = self._pinned(events)
         episodes = self._episodes(events, user_text)
+        state_block = self._state_block(events)
+        notice_block = self._notice(events)
         fixed = [rules]
         if card:
             fixed.append(card)
@@ -268,6 +283,10 @@ class HostSession:
             fixed.append(pinned)
         if episodes:
             fixed.append(episodes)
+        if state_block:
+            fixed.append(state_block)
+        if notice_block:
+            fixed.append(notice_block)
         if persona:
             fixed.append(persona)
         input_block = INPUT_HEADER + NEWLINE + user_text
@@ -284,7 +303,12 @@ class HostSession:
                     rewriter=self._rewriter,
                     clues=self._clues.pairs(),
                 )
-                lines = [item.text for item in assembled.items if getattr(item, "text", "")]
+                # Injected app prompts are not the user's words: keep them out
+                # of the recall block even if they are still in the index.
+                lines = [
+                    item.text for item in assembled.items
+                    if getattr(item, "text", "") and not is_scaffolding(item.text)
+                ]
                 self.last_recalled = list(lines)
                 if lines:
                     context = CONTEXT_HEADER + NEWLINE + NEWLINE.join(lines)
@@ -299,6 +323,10 @@ class HostSession:
             pieces.append(pinned)
         if episodes:
             pieces.append(episodes)
+        if state_block:
+            pieces.append(state_block)
+        if notice_block:
+            pieces.append(notice_block)
         if context:
             pieces.append(context)
         elif view is not None:
@@ -328,6 +356,30 @@ class HostSession:
             body = render_episodes(chosen)
             return EPISODE_HEADER + NEWLINE + body if body else ""
         except Exception:  # noqa: BLE001 - a broken episode must not kill the turn
+            return ""
+
+    def _state_block(self, events):
+        """Return the live-state block, or "" when there is no signal."""
+        try:
+            head = events[-1].event_id if events else ""
+            if self._state_head != head:
+                self._state_cache = derive_state(events)
+                self._state_head = head
+            body = render_state(self._state_cache)
+            return STATE_HEADER + NEWLINE + body if body else ""
+        except Exception:  # noqa: BLE001 - a broken state must not kill the turn
+            return ""
+
+    def _notice(self, events):
+        """Return the word-pattern block, or "" when nothing is solid enough."""
+        try:
+            head = events[-1].event_id if events else ""
+            if self._assoc_head != head:
+                self._assoc_cache = derive_associations(events)
+                self._assoc_head = head
+            body = render_associations(self._assoc_cache)
+            return NOTICE_HEADER + NEWLINE + body if body else ""
+        except Exception:  # noqa: BLE001 - a broken notice must not kill the turn
             return ""
 
     def _shrink(self, prompt, user_text):

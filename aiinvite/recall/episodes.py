@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from aiinvite.recall.tokenizer import bigrams
+from aiinvite.scaffold import is_scaffolding
 
 DATA = pathlib.Path(__file__).resolve().parent / "data" / "affect.json"
 EPISODE_GAP_HOURS = 6
@@ -33,16 +34,8 @@ TIME_CUES = (
     "那晚", "那天", "那次", "当初", "当时", "之前", "以前", "上次",
     "记得", "昨晚", "前几天", "那会儿", "那时候",
 )
-# Internal instructions the app injects as if the user said them.
-SYNTHETIC_PREFIXES = (
-    "（内部指令", "(内部指令", "用户刚刚完成", "用户刚完成", "当前时段：",
-    "当前时段:", "今日打卡任务：", "今日打卡任务:", "对话内容：", "对话内容:",
-    "现在 Closure", "现在Closure", "本周刚开始", "我刚走进",
-)
-SYNTHETIC_MARKERS = (
-    "内部指令，回复中不要提及", "Closure: () =>", "AI 看到：", "本轮第",
-    "已坚持打卡", "今日任务进度", "下一个未完成的是", "完成啦，已经坚持",
-)
+# Kept as an alias: older callers and tests import this name.
+is_synthetic = is_scaffolding
 
 
 @dataclass(frozen=True)
@@ -74,16 +67,6 @@ def load_affect(path: pathlib.Path | None = None) -> dict[str, tuple[str, ...]]:
             if isinstance(terms, list) and terms:
                 table[str(label)] = tuple(str(term) for term in terms)
     return table
-
-
-def is_synthetic(text: str) -> bool:
-    """Return whether a user turn was injected by the app, not typed by a person."""
-    body = (text or "").strip()
-    if not body:
-        return True
-    if body.startswith(SYNTHETIC_PREFIXES):
-        return True
-    return any(marker in body for marker in SYNTHETIC_MARKERS)
 
 
 def _parse(stamp: str) -> datetime | None:
@@ -131,7 +114,7 @@ def derive_episodes(events, gap_hours: float = EPISODE_GAP_HOURS,
     for number, group in enumerate(grouped, start=1):
         user_lines = [
             _clean(event.text) for event in group
-            if event.role == "user" and not is_synthetic(event.text)
+            if event.role == "user" and not is_scaffolding(event.text)
         ]
         assistant_lines = [
             _clean(event.text) for event in group
@@ -171,10 +154,10 @@ def derive_episodes(events, gap_hours: float = EPISODE_GAP_HOURS,
 def select_episodes(episodes, query: str, limit: int = EPISODE_LIMIT):
     """Return up to limit episodes the query points at, newest first on ties.
 
-    Without a time cue an episode must share at least BIGRAM_MIN bigrams
-    with the query, or carry a label the query names; that keeps the block
-    quiet on ordinary turns. With a cue the every episode is a candidate and
-    the newest/most overlapping ones win.
+    Without a time cue an episode must share at least half of the query
+    bigrams (and at least one), or carry a label the query names; that keeps
+    the block quiet on ordinary turns. With a cue every episode is a
+    candidate and the newest/most overlapping ones win.
     """
     text = (query or "").strip()
     if not text or not episodes:
@@ -190,9 +173,9 @@ def select_episodes(episodes, query: str, limit: int = EPISODE_LIMIT):
         shared = len(wanted & set(bigrams(episode.text + " " + " ".join(episode.labels)).split()))
         label_hit = len(set(episode.labels) & wanted_labels)
         if not cue and not label_hit:
-            # At least one shared bigram, and at least half the query's
-            # bigrams: a single word like "喝茶" matches, a long sentence
-            # that merely contains "今天" does not.
+            # At least one shared bigram, and at least half the query bigrams:
+            # a single word like "喝茶" matches, a long sentence that merely
+            # contains "今天" does not.
             if shared < 1 or shared * 2 < max(1, len(wanted)):
                 continue
         score = shared + 2 * label_hit

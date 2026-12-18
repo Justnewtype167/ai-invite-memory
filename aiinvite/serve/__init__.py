@@ -38,6 +38,7 @@ from datetime import datetime
 
 from aiinvite.capsule import append_event, utc_now
 from aiinvite.errors import E_ARG, E_IO, AiInviteError
+from aiinvite.scaffold import is_scaffolding
 from aiinvite.host import HostSession
 from aiinvite.kernel.errors import KernelError
 from aiinvite.pcs.probes import load_rules_v2
@@ -241,6 +242,18 @@ class MemoryService:
         with self._lock(key), self._writer(key):
             session = self._session(check_key(key))
             moment = t or utc_now()
+            if is_scaffolding(body):
+                # An instruction the app injected is not something the user said:
+                # the model still gets the turn, but no event is appended.
+                return {
+                    "key": key,
+                    "prompt": session.prompt_for(body),
+                    "recalled": list(session.last_recalled),
+                    "event_id": "",
+                    "duplicate": False,
+                    "skipped": True,
+                    "model": self.model,
+                }
             repeated = self._duplicate_of(session, body, moment)
             if repeated:
                 # Keep the prompt identical (the model still needs this turn)
